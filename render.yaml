@@ -7,7 +7,8 @@ services:
 
     buildCommand: pip install -r requirements.txt
 
-    startCommand: gunicorn app:app --timeout 120 --workers 1 --threads 2
+    # Carrega o hook pós-fork que inicia a fila CRM uma única vez por processo.
+    startCommand: gunicorn -c gunicorn.conf.py app:app --timeout 120 --workers 1 --threads 2
 
     autoDeploy: true
 
