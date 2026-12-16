@@ -378,9 +378,6 @@ def enviar_mensagem(numero, mensagem_botoes, mensagem_fallback):
 # DISPARO
 # ==========================================
 def disparar():
-    if os.getenv("CRM_CHAMAMENTO_ATIVO", "").strip().lower() == "true":
-        print("Chamamento centralizado no CRM Motoshow. Disparo legado bloqueado.")
-        return
     print("===================================")
     print("🚀 Iniciando disparo revisão Z-API...")
     print("===================================")
