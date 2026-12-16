@@ -21,6 +21,7 @@ from sqlalchemy import or_
 load_dotenv()
 
 from database import criar_banco, SessionLocal, Atendimento, AgendamentoRevisao, LeadAtacado, TarefaRPA, RPAFila
+import crm_chamamento
 from ia_intencao import classificar_intencao, responder_duvida_por_tabela
 
 try:
@@ -63,6 +64,7 @@ except Exception as e:
 # APP FLASK
 # ==========================================
 app = Flask(__name__)
+app.register_blueprint(crm_chamamento.bp)
 
 database_url = os.environ.get("DATABASE_URL")
 
@@ -1808,6 +1810,9 @@ def processar_followups_inteligentes():
 
 
 def processar_recuperacao_clientes():
+    # Não concorrer com o novo CRM no chamamento proativo.
+    if crm_chamamento.liberado():
+        return
     db = SessionLocal()
     ultimo_envio = None
 
@@ -10597,6 +10602,12 @@ def salvar_agendamento(telefone, dados):
         db.commit()
         db.refresh(agendamento)
 
+        if crm_chamamento.token_configurado():
+            try:
+                crm_chamamento.registrar_agendamento(agendamento)
+            except Exception:
+                log_erro("CRM revisoes: vinculo de agendamento nao concluido.")
+
         try:
             dados_evento = dict(dados)
             dados_evento["protocolo"] = protocolo
@@ -15660,6 +15671,17 @@ def webhook():
         if message_id:
             registrar_mensagem_processada(message_id)
 
+        if crm_chamamento.token_configurado():
+            try:
+                if crm_chamamento.registrar_retorno(telefone, texto) == "SAIR":
+                    enviar_mensagem(telefone, "Seu descadastro do chamamento de revisões foi registrado.")
+                    return jsonify({"status": "ok", "motivo": "descadastro_crm"}), 200
+            except Exception:
+                log_erro("CRM revisoes: falha ao registrar retorno.")
+                # Em caso de pedido de descadastro, não responder com outros fluxos.
+                if crm_chamamento.normalizar(texto) in crm_chamamento.OPTOUT:
+                    return jsonify({"status": "erro", "motivo": "descadastro_crm"}), 503
+
         iniciar_cliente(telefone)
         carregar_memoria_cliente_no_estado(telefone)
 
@@ -16205,6 +16227,22 @@ def webhook():
         }), 200
 
 
+def iniciar_worker_crm():
+    def ocupado(telefone):
+        if cliente_em_atendimento_humano(telefone):
+            return True
+        dados = clientes.get(telefone, {})
+        etapa = dados.get("etapa") or "menu"
+        return etapa != "menu" and agora() - float(dados.get("ultima_interacao") or 0) < TEMPO_INATIVIDADE
+
+    crm_chamamento.iniciar_worker(
+        enviar_mensagem_texto_zapi,
+        ocupado,
+        lambda: MENSAGENS_BOT_ATIVAS and zapi_configurada(),
+    )
+
+
 if __name__ == "__main__":
+    iniciar_worker_crm()
     iniciar_worker()
     app.run(host="0.0.0.0", port=int(os.getenv("PORT", 5000)))
